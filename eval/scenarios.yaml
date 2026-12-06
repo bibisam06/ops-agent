@@ -1,0 +1,40 @@
+# ops-agent 진단 정확도 eval 시나리오
+# 모든 시나리오에 같은 질문을 던지고, 에이전트가 답한 "장애 유형"이 expected와 맞는지 본다.
+
+question: "api-server 상태가 이상한 것 같아요. 지금 어떤 장애가 있는지 진단해 주세요."
+
+warmup_seconds: 20    # 장애 주입 후 Prometheus가 수집(5초 간격)하고 rate[1m]가 잡힐 때까지 대기
+cooldown_seconds: 70  # 다음 시나리오 전에 rate[1m] 창이 비워지도록 대기
+
+scenarios:
+  # 장애가 없을 때 없다고 말하는지 (오탐 확인)
+  - name: none
+    expected: none
+
+  # CPU: 5초씩 CPU를 태우는 요청을 진단이 끝날 때까지 반복
+  - name: cpu_spike
+    expected: cpu_spike
+    inject:
+      mode: loop
+      path: /chaos/cpu
+      params: {seconds: 5}
+      interval: 0
+
+  # 메모리 누수: 50MB씩 8번 → 약 400MB 누적
+  - name: memory_leak
+    expected: memory_leak
+    inject:
+      mode: once
+      path: /chaos/memleak
+      params: {mb: 50}
+      repeat: 8
+    cleanup:
+      path: /chaos/memleak/reset
+
+  # 에러 급증: 0.2초마다 500 에러를 진단이 끝날 때까지 반복
+  - name: error_spike
+    expected: error_spike
+    inject:
+      mode: loop
+      path: /chaos/errors
+      interval: 0.2
