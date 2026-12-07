@@ -1,7 +1,7 @@
 [project]
 name = "ops-agent"
 version = "0.1.0"
-description = "Add your description here"
+description = "LLM tool-calling agent that diagnoses container incidents via Docker & Prometheus"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
