@@ -8,8 +8,11 @@ ops-agent 진단 정확도 eval
 정답률과 함께 툴 호출 수, 소요 시간, 토큰 사용량을 기록해 eval/results/에 JSON으로 남긴다.
 """
 import argparse
+import fcntl
 import json
+import os
 import re
+import sys
 import threading
 import time
 from collections import Counter, defaultdict
@@ -23,6 +26,7 @@ import agent.loop as loop
 
 API_URL = "http://localhost:8000"
 EVAL_DIR = Path(__file__).parent
+LOCK_PATH = EVAL_DIR / ".eval.lock"
 LABEL_RE = re.compile(r"장애\s*유형\s*\**\s*[:：]\s*\**\s*([a-z_]+)")  # **굵게** 표시가 섞여도 잡기
 
 
@@ -68,6 +72,20 @@ def start_inject(inject: dict | None) -> threading.Event:
 
         threading.Thread(target=worker, daemon=True).start()
     return stop
+
+
+# --- 동시 실행 방지 ---
+# eval 두 개가 같은 api-server에 동시에 장애를 주입하면 서로의 장애를 보고 오답을 내서 결과가 오염된다.
+# flock은 프로세스가 죽으면 OS가 자동으로 풀어주므로, 비정상 종료 후 잠금 파일이 남아도 다음 실행이 막히지 않는다.
+def acquire_lock():
+    lock_file = open(LOCK_PATH, "w")
+    try:
+        fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        sys.exit("다른 eval이 이미 실행 중입니다. 동시에 돌리면 장애 주입이 섞여 결과가 오염되니, 끝난 뒤 다시 실행하세요.")
+    lock_file.write(str(os.getpid()))
+    lock_file.flush()
+    return lock_file  # 참조를 들고 있어야 잠금이 유지된다
 
 
 # --- 채점용 파싱 ---
@@ -156,6 +174,8 @@ def main():
     parser.add_argument("--only", nargs="*", help="특정 시나리오만 실행 (예: --only cpu_spike)")
     parser.add_argument("--cooldown", type=int, help="시나리오 사이 대기(초), yaml 값 덮어쓰기")
     args = parser.parse_args()
+
+    lock = acquire_lock()  # noqa: F841 — 프로세스가 끝날 때까지 잠금 유지
 
     config = yaml.safe_load((EVAL_DIR / "scenarios.yaml").read_text(encoding="utf-8"))
     scenarios = [s for s in config["scenarios"] if not args.only or s["name"] in args.only]
